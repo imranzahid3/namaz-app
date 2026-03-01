@@ -2,226 +2,114 @@
 <html>
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Namaz Timer - Ajnara Le Garden</title>
-
-<link rel="manifest" href="manifest.json">
-<meta name="theme-color" content="#0d47a1">
+<title>Namaz Time - Ajnara Le Garden</title>
+<script src="https://cdn.jsdelivr.net/npm/adhan@4.4.3/dist/adhan.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/hijri-date/lib/safe.js"></script>
 
 <style>
-body{
-  margin:0;
-  background:#000;
-  color:white;
-  font-family:Arial;
-  text-align:center;
+body {
+    font-family: Arial, sans-serif;
+    background: #0f172a;
+    color: white;
+    text-align: center;
 }
 
-h1{font-size:36px;margin-top:15px;}
-.location{font-size:22px;margin-bottom:5px;}
-.hijri{font-size:20px;margin-bottom:15px;color:#00ffcc;}
-
-.prayer{
-  font-size:28px;
-  margin:10px 0;
+h1 {
+    font-size: 42px;
 }
 
-.active{
-  color:#ffcc00;
-  font-weight:bold;
+.location {
+    font-size: 22px;
+    color: #38bdf8;
 }
 
-.countdown{
-  font-size:42px;
-  margin-top:20px;
-  color:#00ffcc;
+.time-box {
+    font-size: 30px;
+    margin: 12px;
+}
+
+.countdown {
+    font-size: 32px;
+    color: #facc15;
+    margin-top: 25px;
 }
 </style>
 </head>
 
 <body>
 
-<h1>Namaz Time</h1>
-<div class="location">Ajnara Le Garden</div>
-<div id="hijriDate" class="hijri"></div>
+<h1>🕌 Namaz Timings</h1>
+<div class="location">
+Ajnara Le Garden<br>
+Greater Noida West, Uttar Pradesh
+</div>
 
-<div id="prayerTimes"></div>
+<br>
+<div id="hijriDate" class="time-box"></div>
+<div id="times"></div>
 <div id="countdown" class="countdown"></div>
 
 <script>
+const coordinates = new adhan.Coordinates(28.6097, 77.4305);
 
-// LOCATION
-const latitude = 28.0297921;
-const longitude = 79.1223218;
-const timeZone = 5.5;
+// Karachi Method (Best for India)
+const params = adhan.CalculationMethod.Karachi();
+params.madhab = adhan.Madhab.Hanafi;
 
-// SETTINGS (MWL + Hanafi)
-const fajrAngle = 18;
-const ishaAngle = 17;
-const asrFactor = 2;
-
-// ---------- Utility ----------
-function deg2rad(d){ return d * Math.PI / 180; }
-function rad2deg(r){ return r * 180 / Math.PI; }
-
-function fixHour(a){
-  return a - 24 * Math.floor(a / 24);
+function formatTime(date) {
+    return date.toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit'
+    });
 }
 
-function floatToTime(time){
-  time = fixHour(time);
-  const hours = Math.floor(time);
-  const minutes = Math.floor((time - hours) * 60);
-  return `${String(hours).padStart(2,'0')}:${String(minutes).padStart(2,'0')}`;
-}
+function updateAll() {
+    const date = new Date();
+    const prayerTimes = new adhan.PrayerTimes(coordinates, date, params);
 
-function julian(date){
-  return (date / 86400000.0) + 2440587.5;
-}
+    const fajrEnd = prayerTimes.sunrise;
 
-// ---------- Sun Position ----------
-function sunPosition(jd){
-  const D = jd - 2451545.0;
-  const g = deg2rad(357.529 + 0.98560028 * D);
-  const q = deg2rad(280.459 + 0.98564736 * D);
-  const L = q + deg2rad(1.915) * Math.sin(g) + deg2rad(0.020) * Math.sin(2*g);
-  const e = deg2rad(23.439 - 0.00000036 * D);
+    document.getElementById("times").innerHTML = `
+        <div class="time-box">Fajr: ${formatTime(prayerTimes.fajr)} (End: ${formatTime(fajrEnd)})</div>
+        <div class="time-box">Zuhr: ${formatTime(prayerTimes.dhuhr)}</div>
+        <div class="time-box">Asr: ${formatTime(prayerTimes.asr)}</div>
+        <div class="time-box">Maghrib: ${formatTime(prayerTimes.maghrib)}</div>
+        <div class="time-box">Isha: ${formatTime(prayerTimes.isha)}</div>
+    `;
 
-  const RA = Math.atan2(Math.cos(e)*Math.sin(L), Math.cos(L)) / (Math.PI/12);
-  const decl = Math.asin(Math.sin(e)*Math.sin(L));
-  const eqt = q/(Math.PI/12) - fixHour(RA);
+    const nextPrayer = prayerTimes.nextPrayer();
+    const nextPrayerTime = prayerTimes.timeForPrayer(nextPrayer);
 
-  return { declination: decl, equation: eqt };
-}
+    function updateCountdown() {
+        const now = new Date();
+        const diff = nextPrayerTime - now;
 
-function computeMidDay(eqt){
-  return fixHour(12 - eqt);
-}
+        if (diff <= 0) {
+            updateAll();
+            return;
+        }
 
-function computeTime(angle, decl, noon, direction){
-  const lat = deg2rad(latitude);
+        const hours = Math.floor(diff / (1000 * 60 * 60));
+        const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
+        const seconds = Math.floor((diff % (1000 * 60)) / 1000);
 
-  const t = (1/15) *
-    rad2deg(Math.acos(
-      (-Math.sin(deg2rad(angle)) -
-       Math.sin(lat) * Math.sin(decl)) /
-      (Math.cos(lat) * Math.cos(decl))
-    ));
-
-  return noon + (direction === "ccw" ? -t : t);
-}
-
-function computeAsr(factor, decl, noon){
-  const lat = deg2rad(latitude);
-  const angle = -rad2deg(Math.atan(1/(factor + Math.tan(Math.abs(lat - decl)))));
-  return computeTime(angle, decl, noon, "cw");
-}
-
-// ---------- Calculate Prayer Times ----------
-function calculateTimes(){
-
-  const today = new Date();
-  const jd = julian(today);
-
-  const sun = sunPosition(jd);
-  const decl = sun.declination;
-  const eqt = sun.equation;
-
-  const noon = computeMidDay(eqt) + timeZone - longitude/15;
-
-  const fajr = computeTime(-fajrAngle, decl, noon, "ccw");
-  const sunset = computeTime(-0.833, decl, noon, "cw");
-  const asr = computeAsr(asrFactor, decl, noon);
-  const isha = computeTime(-ishaAngle, decl, noon, "cw");
-
-  return {
-    Fajr: floatToTime(fajr),
-    Dhuhr: floatToTime(noon),
-    Asr: floatToTime(asr),
-    Maghrib: floatToTime(sunset),
-    Isha: floatToTime(isha)
-  };
-}
-
-const prayers = calculateTimes();
-
-// ---------- Display ----------
-function displayPrayers(){
-  const now = new Date();
-  let html="";
-  let nextTime=null;
-  let nextName="";
-
-  for(let p in prayers){
-    const [h,m]=prayers[p].split(":");
-    const t=new Date();
-    t.setHours(h,m,0);
-
-    let active="";
-    if(t>now && !nextTime){
-      nextTime=t;
-      nextName=p;
-      active="active";
+        document.getElementById("countdown").innerHTML =
+            `Next Prayer: ${nextPrayer.toUpperCase()} in ${hours}h ${minutes}m ${seconds}s`;
     }
 
-    html+=`<div class="prayer ${active}">${p}: ${prayers[p]}</div>`;
-  }
-
-  document.getElementById("prayerTimes").innerHTML=html;
-  return {nextTime,nextName};
+    setInterval(updateCountdown, 1000);
 }
 
-// ---------- Countdown ----------
-function updateCountdown(){
-  const data=displayPrayers();
-  if(!data.nextTime) return;
-
-  const diff=data.nextTime - new Date();
-  const h=Math.floor(diff/3600000);
-  const m=Math.floor((diff%3600000)/60000);
-  const s=Math.floor((diff%60000)/1000);
-
-  document.getElementById("countdown").innerHTML=
-    `Next: ${data.nextName} in ${h}h ${m}m ${s}s`;
+function updateHijri() {
+    const today = new HijriDate();
+    document.getElementById("hijriDate").innerHTML =
+        "Hijri Date: " + today.getDate() + " / " +
+        (today.getMonth() + 1) + " / " +
+        today.getFullYear();
 }
 
-setInterval(updateCountdown,1000);
-updateCountdown();
-
-// ---------- Hijri (Offline Approx) ----------
-function getHijriDate(){
-  const today = new Date();
-  const islamicMonths = [
-    "Muharram","Safar","Rabi al-Awwal","Rabi al-Thani",
-    "Jumada al-Awwal","Jumada al-Thani","Rajab",
-    "Sha'ban","Ramadan","Shawwal",
-    "Dhul Qadah","Dhul Hijjah"
-  ];
-
-  const jd = Math.floor(julian(today));
-  const days = jd - 1948439.5;
-
-  const year = Math.floor((30*days+10646)/10631);
-  const month = Math.min(11,
-    Math.ceil((days - 29 - year*354 -
-      Math.floor((3+11*year)/30))/29.5)
-  );
-  const day = jd - (1948439.5 + 29 +
-    Math.floor(month*29.5) +
-    (year-1)*354 +
-    Math.floor((3+11*year)/30));
-
-  return `${Math.floor(day)} ${islamicMonths[month]} ${year} AH`;
-}
-
-document.getElementById("hijriDate").innerHTML =
-  "Hijri Date: " + getHijriDate();
-
-// ---------- Service Worker ----------
-if("serviceWorker" in navigator){
-  navigator.serviceWorker.register("service-worker.js");
-}
-
+updateAll();
+updateHijri();
 </script>
 
 </body>
