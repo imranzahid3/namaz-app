@@ -55,122 +55,140 @@ const latitude = 28.0297921;
 const longitude = 79.1223218;
 const timeZone = 5.5;
 
-// SETTINGS
+// SETTINGS (MWL + Hanafi)
 const fajrAngle = 18;
 const ishaAngle = 17;
-const asrFactor = 2; // Hanafi
+const asrFactor = 2;
 
-// UTILITY
+// ---------- Utility ----------
 function deg2rad(d){ return d * Math.PI / 180; }
 function rad2deg(r){ return r * 180 / Math.PI; }
 
-function fixHour(h){
-  while(h < 0) h += 24;
-  while(h >= 24) h -= 24;
-  return h;
+function fixHour(a){
+  return a - 24 * Math.floor(a / 24);
 }
 
-function toTime(h){
-  h = fixHour(h);
-  const hour = Math.floor(h);
-  const min = Math.floor((h - hour) * 60);
-  return `${String(hour).padStart(2,'0')}:${String(min).padStart(2,'0')}`;
+function floatToTime(time){
+  time = fixHour(time);
+  const hours = Math.floor(time);
+  const minutes = Math.floor((time - hours) * 60);
+  return `${String(hours).padStart(2,'0')}:${String(minutes).padStart(2,'0')}`;
 }
 
-function julianDate(date){
-  return date / 86400000 + 2440587.5;
+function julian(date){
+  return (date / 86400000.0) + 2440587.5;
 }
 
+// ---------- Sun Position ----------
 function sunPosition(jd){
   const D = jd - 2451545.0;
   const g = deg2rad(357.529 + 0.98560028 * D);
   const q = deg2rad(280.459 + 0.98564736 * D);
-  const L = q + deg2rad(1.915)*Math.sin(g) + deg2rad(0.020)*Math.sin(2*g);
+  const L = q + deg2rad(1.915) * Math.sin(g) + deg2rad(0.020) * Math.sin(2*g);
   const e = deg2rad(23.439 - 0.00000036 * D);
 
+  const RA = Math.atan2(Math.cos(e)*Math.sin(L), Math.cos(L)) / (Math.PI/12);
   const decl = Math.asin(Math.sin(e)*Math.sin(L));
-  return decl;
+  const eqt = q/(Math.PI/12) - fixHour(RA);
+
+  return { declination: decl, equation: eqt };
 }
 
-function computeTime(angle, decl, noon, before=false){
+function computeMidDay(eqt){
+  return fixHour(12 - eqt);
+}
+
+function computeTime(angle, decl, noon, direction){
   const lat = deg2rad(latitude);
-  const cosH =
-    (Math.sin(deg2rad(angle)) -
-     Math.sin(lat) * Math.sin(decl)) /
-    (Math.cos(lat) * Math.cos(decl));
 
-  const H = Math.acos(cosH);
-  return noon + (before ? -rad2deg(H)/15 : rad2deg(H)/15);
+  const t = (1/15) *
+    rad2deg(Math.acos(
+      (-Math.sin(deg2rad(angle)) -
+       Math.sin(lat) * Math.sin(decl)) /
+      (Math.cos(lat) * Math.cos(decl))
+    ));
+
+  return noon + (direction === "ccw" ? -t : t);
 }
 
-function calculatePrayerTimes(){
+function computeAsr(factor, decl, noon){
+  const lat = deg2rad(latitude);
+  const angle = -rad2deg(Math.atan(1/(factor + Math.tan(Math.abs(lat - decl)))));
+  return computeTime(angle, decl, noon, "cw");
+}
+
+// ---------- Calculate Prayer Times ----------
+function calculateTimes(){
+
   const today = new Date();
-  const jd = julianDate(today);
-  const decl = sunPosition(jd);
+  const jd = julian(today);
 
-  const noon = 12 + timeZone - (longitude / 15);
+  const sun = sunPosition(jd);
+  const decl = sun.declination;
+  const eqt = sun.equation;
 
-  const fajr = computeTime(-fajrAngle, decl, noon, true);
-  const maghrib = computeTime(-0.833, decl, noon);
-  const isha = computeTime(-ishaAngle, decl, noon);
+  const noon = computeMidDay(eqt) + timeZone - longitude/15;
 
-  const lat = deg2rad(latitude);
-  const angle = -rad2deg(Math.atan(1/(asrFactor + Math.tan(Math.abs(lat - decl)))));
-  const asr = computeTime(angle, decl, noon);
+  const fajr = computeTime(-fajrAngle, decl, noon, "ccw");
+  const sunset = computeTime(-0.833, decl, noon, "cw");
+  const asr = computeAsr(asrFactor, decl, noon);
+  const isha = computeTime(-ishaAngle, decl, noon, "cw");
 
   return {
-    Fajr: toTime(fajr),
-    Dhuhr: toTime(noon),
-    Asr: toTime(asr),
-    Maghrib: toTime(maghrib),
-    Isha: toTime(isha)
+    Fajr: floatToTime(fajr),
+    Dhuhr: floatToTime(noon),
+    Asr: floatToTime(asr),
+    Maghrib: floatToTime(sunset),
+    Isha: floatToTime(isha)
   };
 }
 
-const prayers = calculatePrayerTimes();
+const prayers = calculateTimes();
 
+// ---------- Display ----------
 function displayPrayers(){
   const now = new Date();
   let html="";
-  let nextPrayerName="";
   let nextTime=null;
+  let nextName="";
 
   for(let p in prayers){
     const [h,m]=prayers[p].split(":");
     const t=new Date();
     t.setHours(h,m,0);
 
-    let activeClass="";
-    if(t > now && !nextTime){
-      nextTime = t;
-      nextPrayerName = p;
-      activeClass="active";
+    let active="";
+    if(t>now && !nextTime){
+      nextTime=t;
+      nextName=p;
+      active="active";
     }
 
-    html += `<div class="prayer ${activeClass}">${p}: ${prayers[p]}</div>`;
+    html+=`<div class="prayer ${active}">${p}: ${prayers[p]}</div>`;
   }
 
-  document.getElementById("prayerTimes").innerHTML = html;
-  return {nextTime,nextPrayerName};
+  document.getElementById("prayerTimes").innerHTML=html;
+  return {nextTime,nextName};
 }
 
+// ---------- Countdown ----------
 function updateCountdown(){
-  const data = displayPrayers();
+  const data=displayPrayers();
   if(!data.nextTime) return;
 
-  const diff = data.nextTime - new Date();
+  const diff=data.nextTime - new Date();
   const h=Math.floor(diff/3600000);
   const m=Math.floor((diff%3600000)/60000);
   const s=Math.floor((diff%60000)/1000);
 
-  document.getElementById("countdown").innerHTML =
-    `Next: ${data.nextPrayerName} in ${h}h ${m}m ${s}s`;
+  document.getElementById("countdown").innerHTML=
+    `Next: ${data.nextName} in ${h}h ${m}m ${s}s`;
 }
 
 setInterval(updateCountdown,1000);
 updateCountdown();
 
-// HIJRI
+// ---------- Hijri (Offline Approx) ----------
 function getHijriDate(){
   const today = new Date();
   const islamicMonths = [
@@ -180,7 +198,7 @@ function getHijriDate(){
     "Dhul Qadah","Dhul Hijjah"
   ];
 
-  const jd = Math.floor(julianDate(today));
+  const jd = Math.floor(julian(today));
   const days = jd - 1948439.5;
 
   const year = Math.floor((30*days+10646)/10631);
@@ -199,7 +217,7 @@ function getHijriDate(){
 document.getElementById("hijriDate").innerHTML =
   "Hijri Date: " + getHijriDate();
 
-// SERVICE WORKER
+// ---------- Service Worker ----------
 if("serviceWorker" in navigator){
   navigator.serviceWorker.register("service-worker.js");
 }
