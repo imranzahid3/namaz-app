@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Namaz Timer - Ajnara Le Garden</title>
+
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0d47a1">
+
+<style>
+body{
+  margin:0;
+  background:#000;
+  color:white;
+  font-family:Arial;
+  text-align:center;
+}
+
+h1{font-size:36px;margin-top:15px;}
+.location{font-size:22px;margin-bottom:5px;}
+.hijri{font-size:20px;margin-bottom:15px;color:#00ffcc;}
+
+.prayer{
+  font-size:28px;
+  margin:10px 0;
+}
+
+.active{
+  color:#ffcc00;
+  font-weight:bold;
+}
+
+.countdown{
+  font-size:42px;
+  margin-top:20px;
+  color:#00ffcc;
+}
+</style>
+</head>
+
+<body>
+
+<h1>Namaz Time</h1>
+<div class="location">Ajnara Le Garden</div>
+<div id="hijriDate" class="hijri"></div>
+
+<div id="prayerTimes"></div>
+<div id="countdown" class="countdown"></div>
+
+<script>
+
+// LOCATION
+const latitude = 28.0297921;
+const longitude = 79.1223218;
+const timeZone = 5.5;
+
+// SETTINGS
+const fajrAngle = 18;
+const ishaAngle = 17;
+const asrFactor = 2; // Hanafi
+
+// UTILITY
+function deg2rad(d){ return d * Math.PI / 180; }
+function rad2deg(r){ return r * 180 / Math.PI; }
+
+function fixHour(h){
+  while(h < 0) h += 24;
+  while(h >= 24) h -= 24;
+  return h;
+}
+
+function toTime(h){
+  h = fixHour(h);
+  const hour = Math.floor(h);
+  const min = Math.floor((h - hour) * 60);
+  return `${String(hour).padStart(2,'0')}:${String(min).padStart(2,'0')}`;
+}
+
+function julianDate(date){
+  return date / 86400000 + 2440587.5;
+}
+
+function sunPosition(jd){
+  const D = jd - 2451545.0;
+  const g = deg2rad(357.529 + 0.98560028 * D);
+  const q = deg2rad(280.459 + 0.98564736 * D);
+  const L = q + deg2rad(1.915)*Math.sin(g) + deg2rad(0.020)*Math.sin(2*g);
+  const e = deg2rad(23.439 - 0.00000036 * D);
+
+  const decl = Math.asin(Math.sin(e)*Math.sin(L));
+  return decl;
+}
+
+function computeTime(angle, decl, noon, before=false){
+  const lat = deg2rad(latitude);
+  const cosH =
+    (Math.sin(deg2rad(angle)) -
+     Math.sin(lat) * Math.sin(decl)) /
+    (Math.cos(lat) * Math.cos(decl));
+
+  const H = Math.acos(cosH);
+  return noon + (before ? -rad2deg(H)/15 : rad2deg(H)/15);
+}
+
+function calculatePrayerTimes(){
+  const today = new Date();
+  const jd = julianDate(today);
+  const decl = sunPosition(jd);
+
+  const noon = 12 + timeZone - (longitude / 15);
+
+  const fajr = computeTime(-fajrAngle, decl, noon, true);
+  const maghrib = computeTime(-0.833, decl, noon);
+  const isha = computeTime(-ishaAngle, decl, noon);
+
+  const lat = deg2rad(latitude);
+  const angle = -rad2deg(Math.atan(1/(asrFactor + Math.tan(Math.abs(lat - decl)))));
+  const asr = computeTime(angle, decl, noon);
+
+  return {
+    Fajr: toTime(fajr),
+    Dhuhr: toTime(noon),
+    Asr: toTime(asr),
+    Maghrib: toTime(maghrib),
+    Isha: toTime(isha)
+  };
+}
+
+const prayers = calculatePrayerTimes();
+
+function displayPrayers(){
+  const now = new Date();
+  let html="";
+  let nextPrayerName="";
+  let nextTime=null;
+
+  for(let p in prayers){
+    const [h,m]=prayers[p].split(":");
+    const t=new Date();
+    t.setHours(h,m,0);
+
+    let activeClass="";
+    if(t > now && !nextTime){
+      nextTime = t;
+      nextPrayerName = p;
+      activeClass="active";
+    }
+
+    html += `<div class="prayer ${activeClass}">${p}: ${prayers[p]}</div>`;
+  }
+
+  document.getElementById("prayerTimes").innerHTML = html;
+  return {nextTime,nextPrayerName};
+}
+
+function updateCountdown(){
+  const data = displayPrayers();
+  if(!data.nextTime) return;
+
+  const diff = data.nextTime - new Date();
+  const h=Math.floor(diff/3600000);
+  const m=Math.floor((diff%3600000)/60000);
+  const s=Math.floor((diff%60000)/1000);
+
+  document.getElementById("countdown").innerHTML =
+    `Next: ${data.nextPrayerName} in ${h}h ${m}m ${s}s`;
+}
+
+setInterval(updateCountdown,1000);
+updateCountdown();
+
+// HIJRI
+function getHijriDate(){
+  const today = new Date();
+  const islamicMonths = [
+    "Muharram","Safar","Rabi al-Awwal","Rabi al-Thani",
+    "Jumada al-Awwal","Jumada al-Thani","Rajab",
+    "Sha'ban","Ramadan","Shawwal",
+    "Dhul Qadah","Dhul Hijjah"
+  ];
+
+  const jd = Math.floor(julianDate(today));
+  const days = jd - 1948439.5;
+
+  const year = Math.floor((30*days+10646)/10631);
+  const month = Math.min(11,
+    Math.ceil((days - 29 - year*354 -
+      Math.floor((3+11*year)/30))/29.5)
+  );
+  const day = jd - (1948439.5 + 29 +
+    Math.floor(month*29.5) +
+    (year-1)*354 +
+    Math.floor((3+11*year)/30));
+
+  return `${Math.floor(day)} ${islamicMonths[month]} ${year} AH`;
+}
+
+document.getElementById("hijriDate").innerHTML =
+  "Hijri Date: " + getHijriDate();
+
+// SERVICE WORKER
+if("serviceWorker" in navigator){
+  navigator.serviceWorker.register("service-worker.js");
+}
+
+</script>
+
+</body>
+</html>
